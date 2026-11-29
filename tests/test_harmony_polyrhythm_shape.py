@@ -39,7 +39,7 @@ def _tile_seconds(level: dict) -> list[float]:
     out: list[float] = []
     k = 0
     for index, rel in enumerate(relatives):
-        floor = index + 2
+        floor = index + 1  # the turn on floor k is relatives[k-1]
         while k < len(speeds) and speeds[k][0] <= floor:
             bpm = speeds[k][1]
             k += 1

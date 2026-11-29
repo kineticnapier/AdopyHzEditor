@@ -57,7 +57,7 @@ class HarmonyAutoRouteTests(unittest.TestCase):
         floors, _ = adofai.plan_auto_route_twirls(relatives, avoid_retracing=True)
         actions = [adofai.twirl_event(f) for f in floors]
         level = {'actions': actions, 'angleData': adofai.rebuild_angle_data_from_relatives(relatives, actions)}
-        self.assertEqual(_timing_relatives(level), original)
+        self.assertEqual(_timing_relatives(level, first_floor=2), original)
         self.assertEqual(relatives, original)
 
 

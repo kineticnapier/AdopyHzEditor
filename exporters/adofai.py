@@ -78,12 +78,37 @@ def new_level() -> dict[str, Any]:
             "difficulty": 1,
             "requiredMods": [],
         },
-        # floor 0 is a clean starter tile. Hz generation starts at floor 1.
+        # Generation numbers floors from this layout (see _drop_spacer_floor):
+        # index 0 is treated as the start tile and index 1 as a spacer that is
+        # removed once the level is built.
         "angleData": [0, 0],
         "actions": [],
         "decorations": [],
     }
 
+
+
+def _drop_spacer_floor(level: dict[str, Any], stats: dict[str, Any] | None = None) -> None:
+    """Remove the straight tile the builder leaves before the first Hz tile.
+
+    ADOFAI's angleData leaves out floor 0, so the builder's starting
+    ``[0, 0]`` (written as floors 0 and 1) is really floors 1 and 2: one
+    straight tile too many before the music starts.  Generation and every
+    event are numbered from that layout, so the spacer is taken out at the
+    end and later floors move back by one.  Floor 1 never carries an event.
+    """
+    angles = level.get("angleData")
+    if not isinstance(angles, list) or len(angles) < 2 or float(angles[1]) != 0.0:
+        return
+    if any(int(a.get("floor", -1)) == 1 for a in level.get("actions", []) if isinstance(a, dict)):
+        return
+    del angles[1]
+    for key in ("actions", "decorations"):
+        for item in level.get(key, []) or []:
+            if isinstance(item, dict) and "floor" in item and int(item["floor"]) >= 2:
+                item["floor"] = int(item["floor"]) - 1
+    if stats is not None and isinstance(stats.get("floors_total"), int):
+        stats["floors_total"] -= 1
 
 
 def add_relative(angle_data: list[Any], rel: float, *, twirled: bool | None = None) -> None:
@@ -4340,6 +4365,7 @@ def build_adofai_level(
             "floors_total": len(angle_data) - 1,
             "actions_total": len(actions),
         }
+        _drop_spacer_floor(level, stats)
         return level, stats
 
     if method_key == "angle_only":
@@ -4555,6 +4581,7 @@ def build_adofai_level(
         "floors_total": len(angle_data) - 1,
         "actions_total": len(actions),
     }
+    _drop_spacer_floor(level, stats)
     return level, stats
 
 def build_tile_preview_points(
