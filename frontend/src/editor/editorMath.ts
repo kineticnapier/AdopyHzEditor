@@ -1,4 +1,5 @@
 import type { NoteDto } from "./bridge";
+export { boundedGridRange } from "./tempoMap.ts";
 
 function midiToHz(midi: number) { return 440 * 2 ** ((midi - 69) / 12); }
 function hzToMidi(hz: number) { return 69 + 12 * Math.log2(Math.max(1e-9, hz) / 440); }
@@ -336,32 +337,6 @@ export function boundedTimelineTickRange(
   if (!Number.isSafeInteger(first)) return empty;
   const count = Math.min(cap, Math.floor((to - first) / stride) + 1);
   return { first, stride, count };
-}
-
-/** Bound beat-grid work even for invalid or unrepresentable view/BPM values.
- * The caller must iterate by count, not by repeatedly adding stride to a large tick. */
-export function boundedGridRange(start: number, windowSeconds: number, beat: number, offset: number, maxLines = 2000) {
-  const empty = { first: 0, last: -1, stride: 1, count: 0 };
-  const cap = Math.floor(maxLines);
-  if (![start, windowSeconds, beat, offset, maxLines].every(Number.isFinite) ||
-      windowSeconds <= 0 || beat <= 0 || cap <= 0) return empty;
-  const end = start + windowSeconds;
-  const from = (start - offset) / beat, to = (end - offset) / beat;
-  if (![end, from, to].every(Number.isFinite)) return empty;
-  const first = Math.floor(from), last = Math.ceil(to);
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return empty;
-  const total = last - first + 1;
-  if (!Number.isSafeInteger(total) || total <= 0) return empty;
-  // Derive the stride from zoom, not rounded viewport endpoints. Otherwise
-  // scrolling near a decimation boundary changes every displayed beat line.
-  const stride = Math.max(1, Math.ceil((Math.ceil(windowSeconds / beat) + 2) / cap));
-  if (!Number.isSafeInteger(stride)) return empty;
-  // Align decimated beats to the global grid, not the current viewport edge.
-  // Otherwise panning by one beat flips every other visible line at stride=2.
-  const alignedFirst = Math.ceil(first / stride) * stride;
-  if (!Number.isSafeInteger(alignedFirst) || alignedFirst > last) return empty;
-  const count = Math.min(cap, Math.floor((last - alignedFirst) / stride) + 1);
-  return { first: alignedFirst, last, stride, count };
 }
 
 /** Right-click acts on the note under the pointer; Delete acts on the selection. */

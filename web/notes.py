@@ -5,6 +5,7 @@ import math
 from typing import Any, Iterable
 
 from core.note_model import Note
+from core.tempo_map import TempoMap
 from i18n import tr
 
 
@@ -13,11 +14,6 @@ def _clamp(value: float, lo: float, hi: float) -> float:
     if not math.isfinite(parsed):
         raise ValueError("numeric value must be finite")
     return max(lo, min(hi, parsed))
-
-
-def _round_like_javascript(value: float) -> int:
-    """Match Math.round so preview and committed snap agree at midpoints."""
-    return math.floor(float(value) + 0.5)
 
 
 @dataclass(frozen=True)
@@ -131,9 +127,8 @@ class NoteMixin:
         t = _clamp(seconds, 0.0, self.duration)
         if not self.settings["snapEnabled"]:
             return t
-        step = 60.0 / max(1e-6, float(self.settings["bpm"])) / max(1, int(self.settings["snapDiv"]))
-        offset = float(self.settings["offsetMs"]) / 1000.0
-        return _clamp(offset + _round_like_javascript((t - offset) / step) * step, 0.0, self.duration)
+        tempo = TempoMap.from_settings(self.settings)
+        return _clamp(tempo.snap(t, self.settings["snapDiv"]), 0.0, self.duration)
 
     def _snap_pitch(self, midi: float) -> float:
         parsed = float(midi)
@@ -199,8 +194,11 @@ class NoteMixin:
         with self._lock:
             a, b = sorted((self._snap_time(start), self._snap_time(end)))
             if b - a < 0.001:
-                step = 60.0 / max(1e-6, float(self.settings["bpm"])) / max(1, int(self.settings["snapDiv"])) if self.settings["snapEnabled"] else 0.02
-                b = min(self.duration, a + max(0.02, step))
+                end = a + 0.02
+                if self.settings["snapEnabled"]:
+                    tempo = TempoMap.from_settings(self.settings)
+                    end = max(end, tempo.shift(a, 1, self.settings["snapDiv"]))
+                b = min(self.duration, end)
                 if b - a < 0.001:
                     a = max(0.0, b - max(0.001, min(0.02, self.duration)))
             p0 = self._snap_pitch(midi)
@@ -403,11 +401,11 @@ class NoteMixin:
             valid = self._valid_indices(indices)
             if not valid:
                 return {"notes": self._note_dicts(), "changed": False, "status": tr("msg.no_selection")}
-            step = 60.0 / max(1e-6, float(self.settings["bpm"])) / max(1, int(self.settings["snapDiv"]))
-            offset = float(self.settings["offsetMs"]) / 1000.0
+            tempo = TempoMap.from_settings(self.settings)
+            div = self.settings["snapDiv"]
 
             def q(t: float) -> float:
-                return _clamp(offset + _round_like_javascript((float(t) - offset) / step) * step, 0.0, self.duration)
+                return _clamp(tempo.snap(t, div), 0.0, self.duration)
 
             updated: list[Note] = []
             for i in valid:
@@ -415,9 +413,9 @@ class NoteMixin:
                 a = q(n.start)
                 b = q(n.end)
                 if b <= a:
-                    b = min(self.duration, a + step)
+                    b = min(self.duration, tempo.shift(a, 1, div))
                 if b <= a:
-                    a = max(0.0, b - max(0.001, step))
+                    a = max(0.0, min(b - 0.001, tempo.shift(b, -1, div)))
                 updated.append(self._with_times(n, a, b))
             original = [self.notes[i].normalized() for i in valid]
             if updated == original:
@@ -542,12 +540,8 @@ class NoteMixin:
                 if self.settings["snapEnabled"]:
                     base = self._snap_time(base)
                     if base > max_base + 1e-12:
-                        step = (
-                            60.0
-                            / max(1e-6, float(self.settings["bpm"]))
-                            / max(1, int(self.settings["snapDiv"]))
-                        )
-                        base = self._snap_time(max(0.0, base - step))
+                        tempo = TempoMap.from_settings(self.settings)
+                        base = self._snap_time(max(0.0, tempo.shift(base, -1, self.settings["snapDiv"])))
                     base = _clamp(base, 0.0, max_base)
             # Do not consume Redo or append only some notes if a clipboard
             # item cannot be converted. Build the full paste first.

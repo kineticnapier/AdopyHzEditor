@@ -8,6 +8,8 @@ from typing import Any
 
 import numpy as np
 
+from core.tempo_map import TempoMap
+
 
 def midi_to_hz(note: float) -> float:
     return 440.0 * (2.0 ** ((note - 69.0) / 12.0))
@@ -134,6 +136,7 @@ class AudioPlayer:
         self.metronome_enabled = False
         self.metronome_bpm = 175.0
         self.metronome_offset_sec = 0.0
+        self._metronome_tempo: TempoMap | None = None
         self.metronome_volume = 0.35
         self._click_wave_cache: dict[tuple[int, float], np.ndarray] = {}
 
@@ -315,11 +318,16 @@ class AudioPlayer:
                 self.pos = max(0, min(self.pos, max(0, samples - 1)))
                 self._pos_float = max(0.0, min(float(self._pos_float), float(max(0, samples - 1))))
 
-    def set_metronome(self, *, enabled: bool, bpm: float, offset_sec: float, volume: float = 0.35) -> None:
+    def set_metronome(
+        self, *, enabled: bool, bpm: float, offset_sec: float, volume: float = 0.35,
+        tempo_map: list[dict[str, float]] | None = None,
+    ) -> None:
+        tempo = TempoMap(tempo_map) if tempo_map else None
         with self.lock:
             self.metronome_enabled = bool(enabled)
             self.metronome_bpm = max(1e-6, float(bpm))
             self.metronome_offset_sec = float(offset_sec)
+            self._metronome_tempo = tempo
             self.metronome_volume = max(0.0, min(1.5, float(volume)))
 
     def seek(self, seconds: float) -> None:
@@ -346,22 +354,14 @@ class AudioPlayer:
         if len(source_positions) == 0:
             return
 
-        beat_samples = self.sr * 60.0 / self.metronome_bpm
-        if beat_samples <= 1:
-            return
-
-        offset_sample = self.metronome_offset_sec * self.sr
+        tempo = self._metronome_tempo or TempoMap(bpm=self.metronome_bpm, offset_sec=self.metronome_offset_sec)
         click = self._click_wave(max(80, int(self.sr * 0.025)))
         click_len = len(click)
 
         block_start = float(source_positions[0])
         block_end = float(source_positions[-1])
 
-        k0 = int(np.floor((block_start - offset_sample - click_len) / beat_samples))
-        k1 = int(np.ceil((block_end - offset_sample) / beat_samples))
-
-        for k in range(k0, k1 + 1):
-            beat = int(round(offset_sample + k * beat_samples))
+        for beat in tempo.click_samples(block_start - click_len, block_end, self.sr):
             if beat + click_len < block_start or beat > block_end:
                 continue
             out_s = int(np.searchsorted(source_positions, beat, side="left"))

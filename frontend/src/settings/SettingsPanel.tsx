@@ -18,6 +18,7 @@ import { commitNumericEdit } from "./numericInputModel";
 import { isDialogCompositionKey, isPlainDialogEscape } from "../dialogs/dialogFocus";
 import { selectionIdentityKey } from "./selectionIdentity";
 import { setLayerActive, summarizeLayers } from "../editor/layers";
+import { MAX_TEMPO_SEGMENTS, type TempoSegment } from "../editor/tempoMap";
 import { t, useLanguage } from "../i18n/index.ts";
 
 type Page = "inspector" | "settings";
@@ -42,6 +43,8 @@ type Props = {
   onTrackSelectionChange(selection: TrackSelectionState): void;
   onConvertTracks(mode: "fixed" | "curve"): Promise<void>;
   viewStart: number;
+  playbackTime: number;
+  onImportTempo(): Promise<void>;
   kickPitch: KickPitchPayload | null;
   kickPitchSelected: number[];
   onKickPitch(payload: KickPitchPayload | null, selectedIds: number[]): void;
@@ -86,6 +89,8 @@ export default function SettingsPanel({
   onTrackSelectionChange,
   onConvertTracks,
   viewStart,
+  playbackTime,
+  onImportTempo,
   kickPitch,
   kickPitchSelected,
   onKickPitch,
@@ -96,7 +101,36 @@ export default function SettingsPanel({
 }: Props) {
   useLanguage();
   const [page, setPage] = useState<Page>("inspector");
+  const [tempoImporting, setTempoImporting] = useState(false);
   const one = selected.length === 1 ? notes[selected[0]] : null;
+  const tempoMap = settings.tempoMap ?? [];
+  const tempoControlsDisabled = !api || busy || tempoImporting;
+  function putTempoSegment(segment: TempoSegment, index?: number) {
+    if (tempoMap.some((row, i) => i !== index && row.time === segment.time)) {
+      onStatus(t("panel.tempo_duplicate"));
+      return;
+    }
+    const next = tempoMap.filter((_, i) => i !== index);
+    next.push(segment);
+    next.sort((a, b) => a.time - b.time);
+    void onPatch({ tempoMap: next });
+  }
+  function addTempoSegment() {
+    let bpm = tempoMap[0]?.bpm ?? settings.bpm;
+    for (const row of tempoMap) {
+      if (row.time > playbackTime) break;
+      bpm = row.bpm;
+    }
+    putTempoSegment({ time: playbackTime, bpm });
+  }
+  async function loadTempoSegments() {
+    setTempoImporting(true);
+    try {
+      await onImportTempo();
+    } finally {
+      setTempoImporting(false);
+    }
+  }
   const curveShape = parseCurveShape(settings.curveShape);
   const mutate = (call: () => Promise<NoteMutationResult>, sel = selected) =>
     void onQueuedMutation(call, () => sel);
@@ -542,15 +576,6 @@ export default function SettingsPanel({
                   }
                 />
               </Row>
-              <Row label="BPM">
-                <NumberInput
-                  value={settings.bpm}
-                  min={1}
-                  max={10000}
-                  step="any"
-                  onChange={(v) => void onPatch({ bpm: v })}
-                />
-              </Row>
               <Row label={t("panel.divisions")}>
                 <NumberInput
                   value={settings.snapDiv}
@@ -561,16 +586,74 @@ export default function SettingsPanel({
                   onChange={(v) => void onPatch({ snapDiv: v })}
                 />
               </Row>
-              <Row label={t("panel.offset")}>
-                <NumberInput
-                  value={settings.offsetMs}
-                  min={-600000}
-                  max={600000}
-                  step="any"
-                  suffix="ms"
-                  onChange={(v) => void onPatch({ offsetMs: v })}
-                />
-              </Row>
+              {tempoMap.length === 0 ? (
+                <>
+                  <Row label={t("panel.tempo_bpm")}>
+                    <NumberInput
+                      value={settings.bpm}
+                      min={1}
+                      max={10000}
+                      step="any"
+                      onChange={(v) => void onPatch({ bpm: v })}
+                    />
+                  </Row>
+                  <Row label={t("panel.offset")}>
+                    <NumberInput
+                      value={settings.offsetMs}
+                      min={-600000}
+                      max={600000}
+                      step="any"
+                      suffix="ms"
+                      onChange={(v) => void onPatch({ offsetMs: v })}
+                    />
+                  </Row>
+                </>
+              ) : (
+                <div className="tempo-segments">
+                  <div className="tempo-row tempo-columns" aria-hidden="true">
+                    <span>{t("panel.tempo_start")}</span>
+                    <span>{t("panel.tempo_bpm")}</span>
+                  </div>
+                  {tempoMap.map((segment, index) => (
+                    <div className="tempo-row" key={segment.time}>
+                      <NumberInput
+                        ariaLabel={t("panel.tempo_row_start", { row: index + 1 })}
+                        value={segment.time}
+                        min={-Number.MAX_VALUE}
+                        max={Number.MAX_VALUE}
+                        step="any"
+                        displayDecimals={3}
+                        disabled={tempoControlsDisabled}
+                        onChange={(time) => putTempoSegment({ ...segment, time }, index)}
+                      />
+                      <NumberInput
+                        ariaLabel={t("panel.tempo_row_bpm", { row: index + 1 })}
+                        value={segment.bpm}
+                        min={1}
+                        max={10000}
+                        step="any"
+                        displayDecimals={3}
+                        disabled={tempoControlsDisabled}
+                        onChange={(bpm) => putTempoSegment({ ...segment, bpm }, index)}
+                      />
+                      <button
+                        type="button"
+                        aria-label={t("panel.tempo_row_delete", { row: index + 1 })}
+                        disabled={tempoControlsDisabled}
+                        onClick={() => void onPatch({ tempoMap: tempoMap.filter((_, i) => i !== index) })}
+                      >
+                        {t("panel.tempo_delete")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button type="button" disabled={tempoControlsDisabled || tempoMap.length >= MAX_TEMPO_SEGMENTS} onClick={addTempoSegment}>
+                {t("panel.tempo_add")}
+              </button>
+              <button type="button" disabled={tempoControlsDisabled} onClick={() => void loadTempoSegments()}>
+                {t(tempoImporting ? "panel.tempo_importing" : "panel.tempo_import")}
+              </button>
               <Row label={t("panel.metronome")}>
                 <input
                   type="checkbox"
@@ -972,6 +1055,8 @@ function Range({
   );
 }
 function NumberInput({
+  ariaLabel,
+  displayDecimals,
   value,
   min,
   max,
@@ -980,6 +1065,8 @@ function NumberInput({
   disabled = false,
   onChange,
 }: {
+  ariaLabel?: string;
+  displayDecimals?: number;
   value: number;
   min: number;
   max: number;
@@ -988,14 +1075,15 @@ function NumberInput({
   disabled?: boolean;
   onChange(v: number): void;
 }) {
-  const fallback = Number.isFinite(value) ? value : 0,
-    [text, setText] = useState(String(fallback)),
+  const fallback = Number.isFinite(value) ? value : 0;
+  const display = String(displayDecimals === undefined ? fallback : Number(fallback.toFixed(displayDecimals)));
+  const [text, setText] = useState(display),
     [editing, setEditing] = useState(false);
   const cancelledRef = useRef(false);
   const editedRef = useRef(false);
   useEffect(() => {
-    if (!editing) setText(String(fallback));
-  }, [editing, fallback]);
+    if (!editing) setText(display);
+  }, [editing, display]);
   function commit() {
     // A disabled field may blur after its controlling setting changes.
     if (disabled) {
@@ -1024,6 +1112,7 @@ function NumberInput({
     <div className="number-wrap">
       <input
         type="number"
+        aria-label={ariaLabel}
         value={text}
         min={min}
         max={max}
@@ -1032,6 +1121,7 @@ function NumberInput({
         onFocus={() => {
           cancelledRef.current = false;
           editedRef.current = false;
+          setText(String(fallback));
           setEditing(true);
         }}
         onChange={(e) => { editedRef.current = true; setText(e.target.value); }}

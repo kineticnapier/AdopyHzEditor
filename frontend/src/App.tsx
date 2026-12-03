@@ -83,6 +83,7 @@ const defaultSettings: EditorSettings = {
   metronomeEnabled: false,
   bpm: 175,
   offsetMs: 0,
+  tempoMap: [],
   metronomeVolume: 35,
   snapEnabled: false,
   snapDiv: 1,
@@ -888,6 +889,19 @@ export default function App() {
     }
     setMidiTrackPick({ fileName: picked.fileName, tracks: picked.tracks });
   }
+  async function importAdoFAITempo(): Promise<void> {
+    if (!api || !connected || stateTransitionPending.current > 0) return;
+    const generation = documentGeneration.current;
+    const isCurrent = () => generation === documentGeneration.current && stateTransitionPending.current === 0;
+    try {
+      const picked = await api.pick_adofai_tempo_dialog();
+      if (!picked || !isCurrent()) return;
+      setStatus(picked.status);
+      await patch({ tempoMap: picked.tempoMap });
+    } catch (error) {
+      if (isCurrent()) setStatus(String(error));
+    }
+  }
   async function runStateAction(
     action: () => Promise<AppState>,
     clearSelection = false,
@@ -1535,6 +1549,8 @@ export default function App() {
             onTrackSelectionChange={changeTrackSelection}
             onConvertTracks={convertSelectedTracks}
             viewStart={view.start}
+            playbackTime={playback.time}
+            onImportTempo={importAdoFAITempo}
             kickPitch={kickPitch}
             kickPitchSelected={kickPitchSelected}
             onKickPitch={(payload, ids) => {

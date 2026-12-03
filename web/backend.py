@@ -17,6 +17,7 @@ from core.audio_analysis import (
     enhance_spectrogram,
 )
 from core.note_model import Note, midi_to_hz, note_name
+from core.tempo_map import normalize_tempo_map
 from i18n import tr
 from web.audio import WebAudioPlayer, decode_audio_file
 from core.frequency_tracks import FrequencyTrackStore, build_frequency_track_store
@@ -406,6 +407,11 @@ class Bridge(KickPitchMixin, TrackTranscriptionMixin, EditingMixin, NoteMixin, I
             return _clamp(value, 1.0, 10000.0)
         if key == "offsetMs":
             return _clamp(value, -600000.0, 600000.0)
+        if key == "tempoMap":
+            try:
+                return normalize_tempo_map(value)
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(tr("msg.tempo_invalid")) from exc
         if key == "snapDiv":
             return _int_clamp(value, 1, 64)
         if key == "mutedLayers":
@@ -595,6 +601,7 @@ class Bridge(KickPitchMixin, TrackTranscriptionMixin, EditingMixin, NoteMixin, I
             bpm=float(self.settings["bpm"]),
             offset_seconds=float(self.settings["offsetMs"]) / 1000.0,
             volume=float(self.settings["metronomeVolume"]) / 100.0,
+            tempo_map=self.settings["tempoMap"],
         )
 
     # ------------------------------------------------------------------

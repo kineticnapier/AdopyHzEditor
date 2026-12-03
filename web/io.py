@@ -8,7 +8,9 @@ from typing import Any
 import webview
 
 from exporters.adofai import build_adofai_level
+from exporters.adofai_append import load_adofai_text
 from exporters.midi import export_midi
+from importers.adofai_tempo import read_adofai_tempo
 from importers.midi import cleanup_imported_midi_notes, import_midi
 from core.note_model import Note
 from core.project_io import load_project, save_project
@@ -36,6 +38,7 @@ DEFAULT_EDITOR_SETTINGS: dict[str, Any] = {
     "metronomeEnabled": False,
     "bpm": 175.0,
     "offsetMs": 0.0,
+    "tempoMap": [],
     "metronomeVolume": 35,
     "snapEnabled": False,
     "snapDiv": 1,
@@ -65,6 +68,7 @@ DEFAULT_EDITOR_SETTINGS: dict[str, Any] = {
 PROJECT_SETTING_FIELDS: tuple[tuple[str, str, type], ...] = (
     ("grid_bpm", "bpm", float),
     ("grid_offset_ms", "offsetMs", float),
+    ("tempo_map", "tempoMap", list),
     ("grid_enabled", "gridEnabled", bool),
     ("metronome_enabled", "metronomeEnabled", bool),
     ("metronome_volume", "metronomeVolume", int),
@@ -100,18 +104,10 @@ PROJECT_SETTING_FIELDS: tuple[tuple[str, str, type], ...] = (
 PROJECT_SETTING_ALIASES = {"note_octave": "previewOctave"}
 
 
-def _midi_tempo_bpm(result: Any) -> float | None:
-    """The MIDI file's starting tempo, or None when it has no tempo event."""
-    try:
-        if int(getattr(result, "explicit_tempo_event_count", 0)) <= 0:
-            return None
-        bpm = float(result.initial_bpm)
-    except (AttributeError, TypeError, ValueError):
-        return None
-    if not (math.isfinite(bpm) and bpm > 0):
-        return None
-    # MIDI stores whole microseconds per beat, so 190 BPM reads as 190.000285.
-    return round(bpm, 3)
+def _midi_tempo_map(result: Any) -> list[dict[str, float]] | None:
+    if getattr(result, "explicit_tempo_event_count", 0):
+        return result.tempo_map()
+    return None
 
 
 class IOMixin:
@@ -135,6 +131,7 @@ class IOMixin:
     def _project_settings(self) -> dict[str, Any]:
         s = self.settings
         saved = {project_key: value_type(s[setting_key]) for project_key, setting_key, value_type in PROJECT_SETTING_FIELDS}
+        saved["tempo_map"] = [[row["time"], row["bpm"]] for row in s["tempoMap"]]
         saved["web_ui"] = True
         # Workspace bounds are document metadata rather than user preferences.
         # Keeping them in the existing settings object preserves project-format
@@ -312,7 +309,17 @@ class IOMixin:
         path=self._dialog(webview.FileDialog.OPEN,file_types=MIDI_FILE_TYPES)
         if not path:return self.get_state()
         result = import_midi(path)
-        return self._apply_imported_midi_notes(result.notes, _midi_tempo_bpm(result))
+        return self._apply_imported_midi_notes(result.notes, _midi_tempo_map(result))
+
+    def pick_adofai_tempo_dialog(self) -> dict[str, Any] | None:
+        path = self._dialog(webview.FileDialog.OPEN, file_types=ADOF_FILE_TYPES)
+        if not path:
+            return None
+        try:
+            segments = read_adofai_tempo(load_adofai_text(Path(path).read_text(encoding="utf-8-sig")))
+        except (OSError, TypeError, ValueError, OverflowError, KeyError, AttributeError) as exc:
+            raise ValueError(tr("msg.tempo_chart_failed")) from exc
+        return {"tempoMap": segments, "status": tr("msg.tempo_chart_loaded", count=len(segments))}
 
     def pick_midi_tracks_dialog(self) -> dict[str, Any]:
         """Choose a MIDI file and describe its tracks without importing yet.
@@ -371,14 +378,16 @@ class IOMixin:
                 notes, same_pitch_overlap_mode="merge", min_duration_seconds=0.0, min_velocity=0,
             )
             merged = int(cleanup.merged_notes)
-        state = self._apply_imported_midi_notes(notes, _midi_tempo_bpm(result))
+        state = self._apply_imported_midi_notes(notes, _midi_tempo_map(result))
         if merged:
             with self._lock:
                 self._status += tr("msg.midi_merged_suffix", count=merged)
                 state["status"] = self._status
         return state
 
-    def _apply_imported_midi_notes(self, imported: list[Any], tempo_bpm: float | None = None) -> dict[str, Any]:
+    def _apply_imported_midi_notes(
+        self, imported: list[Any], tempo_map: list[dict[str, float]] | None = None
+    ) -> dict[str, Any]:
         with self._lock:
             # An empty MIDI import must not create an Undo step, erase Redo,
             # or mark an otherwise unchanged project as modified.
@@ -403,19 +412,21 @@ class IOMixin:
                 key=lambda n: (n.start, n.midi, n.end),
             )
             new_duration = max(self.duration, max(note.end for note in prepared))
+            tempo = {}
+            if tempo_map:
+                segments = self._normalize_setting("tempoMap", tempo_map)
+                # Keep the previous single-BPM display precision for the fallback.
+                tempo = {"tempoMap": segments, "bpm": round(segments[0]["bpm"], 3), "offsetMs": 0.0}
             self._push_undo()
             self.notes = merged_notes
             self.duration = new_duration
             self._dirty = True
+            tempo_changed = any(self.settings.get(k) != v for k, v in tempo.items())
+            self.settings.update(tempo)
             self._sync_notes_to_player()
             self._status = tr("msg.midi_imported", count=len(prepared))
-            if tempo_bpm is not None:
-                # MIDI time 0 is the start of bar 1, so the grid offset is 0.
-                tempo = {"bpm": self._normalize_setting("bpm", tempo_bpm), "offsetMs": 0.0}
-                if any(self.settings.get(k) != v for k, v in tempo.items()):
-                    self.settings.update(tempo)
-                    self._apply_player_settings()
-                    self._status += tr("msg.midi_bpm_suffix", bpm=f"{tempo['bpm']:g}")
+            if tempo_changed:
+                self._status += tr("msg.tempo_midi_suffix", count=len(tempo_map))
             return self._state_dict()
 
     def export_midi_dialog(self) -> dict[str, Any]:

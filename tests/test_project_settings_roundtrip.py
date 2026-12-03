@@ -21,6 +21,7 @@ NON_DEFAULT_SETTINGS = {
     "metronomeEnabled": True,
     "bpm": 231.5,
     "offsetMs": -123.25,
+    "tempoMap": [{"time": -0.125, "bpm": 120.0}, {"time": 5.5, "bpm": 240.0}],
     "metronomeVolume": 67,
     "snapEnabled": True,
     "snapDiv": 8,
