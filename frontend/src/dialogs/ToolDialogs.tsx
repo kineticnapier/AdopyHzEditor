@@ -489,7 +489,8 @@ export function PreferencesDialog({
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [language, setLanguage] = useState("ja");
+  // Not named setLanguage: that is the i18n switch, called on save.
+  const [language, setChosenLanguage] = useState("ja");
   const [values, setValues] = useState<NewProjectValues | null>(null);
   const [kpsLimit, setKpsLimit] = useState(200);
   const [checkUpdates, setCheckUpdates] = useState(false);
@@ -503,7 +504,7 @@ export function PreferencesDialog({
       .then(value => {
         if (!alive) return;
         setPrefs(value);
-        setLanguage(value.language);
+        setChosenLanguage(value.language);
         setValues(effectiveNewProject(value));
         setKpsLimit(value.kpsLimit);
         setCheckUpdates(value.checkUpdates);
@@ -575,7 +576,7 @@ export function PreferencesDialog({
         <section className="preferences-section">
           <h3>{t("prefs.language")}</h3>
           <Field label={t("prefs.language")}>
-            <select value={language} disabled={saving} onChange={e => setLanguage(e.target.value)}>
+            <select value={language} disabled={saving} onChange={e => setChosenLanguage(e.target.value)}>
               {loaded.languages.map(code => (
                 <option key={code} value={code}>{LANGUAGE_LABELS[code] ?? code}</option>
               ))}

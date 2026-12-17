@@ -34,3 +34,11 @@ test("the options menu opens 環境設定 and startup applies it", () => {
   const exportDialog = readFileSync(new URL("../src/dialogs/AdoFAIExportDialogJa.tsx", import.meta.url), "utf8");
   assert.match(exportDialog, /api\.save_adofai_export_defaults\(snapshot\)/);
 });
+
+test("saving 環境設定 switches the screen language at once", () => {
+  const source = readFileSync(new URL("../src/dialogs/ToolDialogs.tsx", import.meta.url), "utf8");
+  const dialog = source.slice(source.indexOf("export function PreferencesDialog("));
+  // The dialog's own state must not shadow the i18n setLanguage it calls on save.
+  assert.doesNotMatch(dialog, /\[language, setLanguage\]/);
+  assert.match(dialog, /setLanguage\(language\);\s*onStatus\(t\("prefs\.saved"\)\)/);
+});
