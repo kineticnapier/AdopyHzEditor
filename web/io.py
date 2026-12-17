@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,20 @@ from importers.midi import cleanup_imported_midi_notes, import_midi
 from core.note_model import Note
 from core.project_io import load_project, save_project
 from i18n import tr
+
+
+def _backup_if_other_song(target: Path, audio_reference: str | None) -> None:
+    """Keep a copy before a save would replace a project made for another song."""
+    if not target.is_file():
+        return
+    try:
+        saved = json.loads(target.read_text(encoding="utf-8")).get("audio_path")
+    except (OSError, ValueError, AttributeError):
+        return
+    if not saved or not audio_reference or Path(str(saved)).name == Path(audio_reference).name:
+        return
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target.with_name(f"{target.name}.{stamp}.bak").write_bytes(target.read_bytes())
 
 AUDIO_FILE_TYPES = ("音声ファイル (*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.aac)", "すべてのファイル (*.*)")
 PROJECT_FILE_TYPES = ("AdopyHzEditorプロジェクト (*.adopyhz;*.ahe.json)", "JSON (*.json)", "すべてのファイル (*.*)")
@@ -151,6 +166,7 @@ class IOMixin:
             # Keep an unresolved project audio reference until the user relinks
             # or explicitly creates a derived audio-less workspace.
             audio_reference = self.audio_path or self.project_audio_reference
+            _backup_if_other_song(Path(path), audio_reference)
             save_project(path,audio_path=audio_reference,notes=self.notes,settings=self._project_settings());self.project_path=str(Path(path).resolve());self._saved_checkpoint=self._document_checkpoint();self._dirty=False;self._status=tr("msg.saved", name=Path(path).name);state=self._state_dict()
         self._remember_last_project(path)
         return state

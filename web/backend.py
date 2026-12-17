@@ -116,6 +116,13 @@ def _pool_absolute_time_columns(
     return pooled, aligned_left, aligned_right
 
 
+
+def _same_file(a: str, b: str) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return str(a) == str(b)
+
 class Bridge(KickPitchMixin, TrackTranscriptionMixin, EditingMixin, NoteMixin, IOMixin):
     """Stateful Python backend for the React/TypeScript editor shell.
 
@@ -697,6 +704,7 @@ class Bridge(KickPitchMixin, TrackTranscriptionMixin, EditingMixin, NoteMixin, I
         path = str(paths[0])
         with self._lock:
             previous_audio = self.audio_path
+            previous_reference = self.audio_path or self.project_audio_reference
             previous_status = self._status
             was_dirty = self._dirty
             settings_snapshot = dict(self.settings)
@@ -764,6 +772,10 @@ class Bridge(KickPitchMixin, TrackTranscriptionMixin, EditingMixin, NoteMixin, I
                         "selectedSource": "cqt",
                     }
                     self._status = tr("msg.audio_loaded", name=Path(path).name)
+                if previous_reference and not _same_file(previous_reference, path):
+                    # A different song is a new document: the next save must not
+                    # overwrite the project that belonged to the old audio.
+                    self.project_path = None
                 self._apply_player_settings()
                 self._sync_notes_to_player()
                 self._dirty = was_dirty or previous_audio != self.audio_path
