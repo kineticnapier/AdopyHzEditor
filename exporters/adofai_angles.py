@@ -30,6 +30,14 @@ def abs_angle_diff(a: float, b: float) -> float:
     return abs((float(a) - float(b) + 180.0) % 360.0 - 180.0)
 
 
+def horizontal_relative_angle(prev_abs: float, *, heading_offset: float = 0.0, twirled: bool = False) -> float:
+    """Choose the smaller ADOFAI angle of the two horizontal headings."""
+    # The appended section is generated in coordinates local to the joint.
+    # Exact reversals normalize to 360°, so they lose to going straight.
+    toward_right = prev_abs + heading_offset if not twirled else -prev_abs - heading_offset
+    return min(clean_relative_angle(toward_right + 180.0), clean_relative_angle(toward_right))
+
+
 def final_visual_angle(
     *,
     mode: str,
@@ -37,6 +45,7 @@ def final_visual_angle(
     scaled_final_angle: float,
     custom_final_angle: float,
     cardinal_step: float = 90.0,
+    heading_offset: float = 0.0,
 ) -> float:
     """
     Choose the visual final-tile relative angle.
@@ -49,8 +58,7 @@ def final_visual_angle(
         choose a relative angle that makes the final absolute tile direction snap
         to the nearest cardinal/grid direction.
     horizontal:
-        choose a relative angle that makes the final absolute tile direction snap
-        to 0° or 180° only.
+        choose the smaller relative angle that points to 0° or 180°.
     custom:
         use user-specified relative angle.
     """
@@ -68,9 +76,6 @@ def final_visual_angle(
         return clean_relative_angle(prev_abs + 180.0 - desired_abs)
 
     if mode in ("horizontal", "snap_horizontal", "sideways"):
-        scaled_abs = clean_angle(prev_abs + 180.0 - scaled_final_angle)
-        # Snap only to horizontal directions. 0° = right, 180° = left.
-        desired_abs = 0.0 if abs_angle_diff(scaled_abs, 0.0) <= abs_angle_diff(scaled_abs, 180.0) else 180.0
-        return clean_relative_angle(prev_abs + 180.0 - desired_abs)
+        return horizontal_relative_angle(prev_abs, heading_offset=heading_offset)
 
     return float(scaled_final_angle)

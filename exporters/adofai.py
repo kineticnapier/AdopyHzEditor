@@ -15,7 +15,8 @@ from exporters.adofai_angles import (
     abs_angle_diff,
     clean_angle,
     clean_relative_angle,
-    final_visual_angle,
+    final_visual_angle as _final_visual_angle,
+    horizontal_relative_angle,
     nearest_cardinal_angle,
 )
 
@@ -27,6 +28,8 @@ class _BuildContext:
     visual_route_state: dict[str, Any] | None = None
     twirl_active: bool = False
     generated_relatives: list[float] = field(default_factory=list)
+    horizontal_heading_offset: float = 0.0
+    horizontal_floors: set[int] = field(default_factory=set)
 
 
 _BUILD_CONTEXT: ContextVar[_BuildContext | None] = ContextVar("adofai_build_context", default=None)
@@ -38,6 +41,17 @@ def _build_context() -> _BuildContext:
         context = _BuildContext()
         _BUILD_CONTEXT.set(context)
     return context
+
+
+def final_visual_angle(
+    *, mode: str, prev_abs: float, scaled_final_angle: float,
+    custom_final_angle: float, cardinal_step: float = 90.0,
+) -> float:
+    return _final_visual_angle(
+        mode=mode, prev_abs=prev_abs, scaled_final_angle=scaled_final_angle,
+        custom_final_angle=custom_final_angle, cardinal_step=cardinal_step,
+        heading_offset=_build_context().horizontal_heading_offset,
+    )
 
 
 def _with_isolated_build_context(function):
@@ -131,6 +145,9 @@ def add_relative(angle_data: list[Any], rel: float, *, twirled: bool | None = No
 def rebuild_angle_data_from_relatives(
     relatives: list[float],
     actions: list[dict[str, Any]],
+    *,
+    horizontal_floors: set[int] | None = None,
+    heading_offset: float = 0.0,
 ) -> list[Any]:
     """
     Rebuild angleData from requested relative angles and actual Twirl floors.
@@ -163,11 +180,9 @@ def rebuild_angle_data_from_relatives(
             twirl_active = not twirl_active
 
         prev = float(rebuilt[-1])
-        if twirl_active:
-            cur = prev - 180.0 + float(rel)
-        else:
-            cur = prev + 180.0 - float(rel)
-        rebuilt.append(clean_angle(cur))
+        if horizontal_floors and generated_tile_floor in horizontal_floors:
+            rel = horizontal_relative_angle(prev, heading_offset=heading_offset, twirled=twirl_active)
+        rebuilt.append(heading_from_timing_relative(prev, rel, twirl_active))
 
     return rebuilt
 
@@ -179,6 +194,8 @@ def apply_twirl_angledata_rebuild(
     visual_path_angle: float = 90.0,
     meaningful_floors: set[int] | None = None,
     avoid_retracing: bool = False,
+    *,
+    starting_bpm: float = 100.0,
 ) -> dict[str, int | float]:
     if not visual_path_twirl_enabled(visual_path_mode):
         return {}
@@ -191,14 +208,69 @@ def apply_twirl_angledata_rebuild(
         preferred_heading=visual_path_angle,
         meaningful_floors=meaningful_floors,
         avoid_retracing=avoid_retracing,
+        horizontal_floors=context.horizontal_floors,
+        heading_offset=context.horizontal_heading_offset,
     )
     actions.extend(twirl_event(floor) for floor in twirl_floors)
-    rebuilt = rebuild_angle_data_from_relatives(context.generated_relatives, actions)
+    rebuilt = rebuild_angle_data_from_relatives(
+        context.generated_relatives, actions,
+        horizontal_floors=context.horizontal_floors,
+        heading_offset=context.horizontal_heading_offset,
+    )
+    if context.horizontal_floors:
+        compensate_routed_horizontal_tiles(
+            rebuilt, actions, context.generated_relatives, context.horizontal_floors, starting_bpm,
+        )
     angle_data[:] = rebuilt
 
     if context.visual_route_state is not None:
         context.visual_route_state.update(route_stats)
     return route_stats
+
+
+def compensate_routed_horizontal_tiles(
+    angles: list[Any], actions: list[dict[str, Any]], relatives: list[float],
+    horizontal_floors: set[int], starting_bpm: float,
+) -> None:
+    """Preserve the travel and pause times when routing changes a horizontal tile's angle."""
+    speed_events: dict[int, dict[str, Any]] = {}
+    pauses: dict[int, list[dict[str, Any]]] = {}
+    twirls: set[int] = set()
+    for action in actions:
+        floor = int(action["floor"])
+        if action["eventType"] == "SetSpeed":
+            speed_events[floor] = action
+        elif action["eventType"] == "Pause" and floor in horizontal_floors:
+            pauses.setdefault(floor, []).append(action)
+        elif action["eventType"] == "Twirl":
+            twirls.symmetric_difference_update((floor,))
+
+    # Read the original BPM stream first. A new BPM affects just one tile,
+    # so restore the original next floor's BPM unless that floor is adjusted too.
+    replacements: dict[int, float] = {}
+    speeds = {floor: float(action["beatsPerMinute"]) for floor, action in speed_events.items()}
+    bpm = speeds.get(1, starting_bpm)
+    twirled = False
+    for floor in range(2, len(angles)):
+        bpm = speeds.get(floor, bpm)
+        if floor in twirls:
+            twirled = not twirled
+        if floor not in horizontal_floors:
+            continue
+        rel = relative_for_heading(angles[floor - 1], angles[floor], twirled)
+        ratio = rel / relatives[floor - 2]
+        if abs(ratio - 1.0) <= EPS:
+            continue
+        replacements[floor] = bpm * ratio
+        if floor + 1 < len(angles) and floor + 1 not in speeds:
+            replacements[floor + 1] = bpm
+        for pause in pauses.get(floor, ()):
+            pause["duration"] = round(float(pause["duration"]) * ratio, 6)
+    for floor, bpm in replacements.items():
+        if floor in speed_events:
+            speed_events[floor]["beatsPerMinute"] = round(bpm, 6)
+        else:
+            actions.append(set_bpm(floor - 1, bpm))
 
 
 def visual_path_key(mode: str) -> str:
@@ -307,6 +379,8 @@ def plan_auto_route_twirls(
     min_twirl_gap: int = AUTO_ROUTE_MIN_TWIRL_GAP,
     envelope_degrees: float = AUTO_ROUTE_ENVELOPE_DEGREES,
     avoid_retracing: bool = False,
+    horizontal_floors: set[int] | None = None,
+    heading_offset: float = 0.0,
 ) -> tuple[list[int], dict[str, int | float]]:
     """Plan Twirls over the full timing-relative sequence in linear space.
 
@@ -315,8 +389,8 @@ def plan_auto_route_twirls(
     turn point within that window whose pre-Twirl heading is closest to the
     angular envelope and whose post-Twirl step returns toward the center.
 
-    Only Twirl floors are returned.  ``relatives`` is never rewritten, which is
-    the central timing invariant for this mode.
+    Only Twirl floors are returned. Explicit horizontal tiles snap during
+    planning, and the exporter compensates their BPM after rebuilding.
     """
     cleaned = [clean_relative_angle(rel) for rel in relatives]
     if not cleaned:
@@ -340,6 +414,13 @@ def plan_auto_route_twirls(
     twirl_floors: list[int] = []
     x, y = 0.0, 0.0
     visited = {_route_cell(x, y)}
+    horizontal = horizontal_floors or set()
+
+    def step(previous: float, tile_index: int, mirrored: bool) -> float:
+        relative = cleaned[tile_index]
+        if tile_index + 2 in horizontal:
+            relative = horizontal_relative_angle(previous, heading_offset=heading_offset, twirled=mirrored)
+        return heading_from_timing_relative(previous, relative, mirrored)
 
     def record_step(angle: float) -> None:
         nonlocal x, y
@@ -355,11 +436,7 @@ def plan_auto_route_twirls(
         first_violation: int | None = None
         scan_end = min(len(cleaned), index + horizon)
         for future_index in range(index, scan_end):
-            simulated = heading_from_timing_relative(
-                simulated,
-                cleaned[future_index],
-                twirled,
-            )
+            simulated = step(simulated, future_index, twirled)
             collision = False
             if avoid_retracing:
                 sx += math.cos(math.radians(simulated))
@@ -372,7 +449,7 @@ def plan_auto_route_twirls(
                 break
 
         if first_violation is None:
-            heading = heading_from_timing_relative(heading, cleaned[index], twirled)
+            heading = step(heading, index, twirled)
             record_step(heading)
             index += 1
             continue
@@ -381,7 +458,7 @@ def plan_auto_route_twirls(
         if first_allowed > first_violation:
             # Preserve the minimum spacing even for a difficult local pattern.
             # The next iteration will reconsider once another floor is allowed.
-            heading = heading_from_timing_relative(heading, cleaned[index], twirled)
+            heading = step(heading, index, twirled)
             record_step(heading)
             index += 1
             continue
@@ -392,16 +469,8 @@ def plan_auto_route_twirls(
 
         for candidate in range(index, first_violation + 1):
             if candidate >= first_allowed:
-                no_turn_heading = heading_from_timing_relative(
-                    before_heading,
-                    cleaned[candidate],
-                    twirled,
-                )
-                turned_heading = heading_from_timing_relative(
-                    before_heading,
-                    cleaned[candidate],
-                    not twirled,
-                )
+                no_turn_heading = step(before_heading, candidate, twirled)
+                turned_heading = step(before_heading, candidate, not twirled)
                 before_deviation = abs(_signed_heading_offset(before_heading, preferred))
                 no_turn_deviation = abs(_signed_heading_offset(no_turn_heading, preferred))
                 turned_deviation = abs(_signed_heading_offset(turned_heading, preferred))
@@ -424,9 +493,7 @@ def plan_auto_route_twirls(
                     px, py, ph = x, y, heading
                     cells: set[tuple[int, int]] = set()
                     for probe in range(index, scan_end):
-                        ph = heading_from_timing_relative(
-                            ph, cleaned[probe], twirled ^ (probe >= candidate)
-                        )
+                        ph = step(ph, probe, twirled ^ (probe >= candidate))
                         px += math.cos(math.radians(ph))
                         py += math.sin(math.radians(ph))
                         cell = _route_cell(px, py)
@@ -438,22 +505,14 @@ def plan_auto_route_twirls(
                     best_score = score
                     best_index = candidate
 
-            before_heading = heading_from_timing_relative(
-                before_heading,
-                cleaned[candidate],
-                twirled,
-            )
+            before_heading = step(before_heading, candidate, twirled)
 
         for committed_index in range(index, best_index):
-            heading = heading_from_timing_relative(
-                heading,
-                cleaned[committed_index],
-                twirled,
-            )
+            heading = step(heading, committed_index, twirled)
             record_step(heading)
 
         twirled = not twirled
-        heading = heading_from_timing_relative(heading, cleaned[best_index], twirled)
+        heading = step(heading, best_index, twirled)
         record_step(heading)
         # angleData begins with floors 0 and 1.  relatives[0] creates floor 2.
         twirl_floors.append(best_index + 2)
@@ -461,7 +520,9 @@ def plan_auto_route_twirls(
         index = best_index + 1
 
     planned_actions = [twirl_event(floor) for floor in twirl_floors]
-    planned_angles = rebuild_angle_data_from_relatives(cleaned, planned_actions)
+    planned_angles = rebuild_angle_data_from_relatives(
+        cleaned, planned_actions, horizontal_floors=horizontal, heading_offset=heading_offset,
+    )
     metrics = _auto_route_metrics(planned_angles, preferred_heading=preferred)
     metrics.update({
         "twirl_turns": len(twirl_floors),
@@ -719,9 +780,8 @@ def shape_visual_relative(
       overlap with already placed tiles, choose an upward-biased safe heading.
 
     Auto Route (Twirl), including the legacy ``twirl upward`` alias:
-      keep the requested relative angle unchanged during generation.  A
-      bounded-lookahead post-pass plans Twirls over the complete sequence and
-      then rebuilds absolute angleData from those same timing relatives.
+      defer visual shaping to the route planner. The post-pass preserves the
+      timing relatives except for horizontal endings, which get BPM compensation.
     """
     context = _build_context()
     base_rel = clean_relative_angle(rel)
@@ -730,13 +790,13 @@ def shape_visual_relative(
     if not visual_path_enabled(visual_path_mode):
         return base_rel, False, current_twirl
 
+    final_key = (final_tile_mode or "").lower().replace(" ", "_").replace("-", "_")
     if visual_path_twirl_enabled(visual_path_mode):
-        # Planning is deliberately deferred until the complete relative-angle
-        # sequence is known.  This keeps generation identical to raw mode and
-        # prevents a one-tile local decision from changing timing data.
+        # Resolve the absolute heading after the complete route is known.
+        if final_key in ("horizontal", "snap_horizontal", "sideways"):
+            context.horizontal_floors.add(len(angle_data))
         return base_rel, False, current_twirl
 
-    final_key = (final_tile_mode or "").lower().replace(" ", "_").replace("-", "_")
     # A relative of 360 points straight back over the previous tile; that
     # marker would hide the path, so the path keeps such a tile instead.
     if final_key and final_key != "scaled" and 1e-6 < base_rel < 360.0 - 1e-6:
@@ -1200,7 +1260,7 @@ def build_adofai_debug_rows(
                 if frac > 1e-6 and (limit <= 0 or emitted < limit):
                     effective_final = final_visual_angle(
                         mode=final_angle_mode,
-                        prev_abs=prev_abs,
+                        prev_abs=clean_angle(prev_abs + emitted * (180.0 - angle)),
                         scaled_final_angle=angle * frac,
                         custom_final_angle=final_custom_angle,
                         cardinal_step=final_cardinal_step,
@@ -1338,8 +1398,10 @@ def build_adofai_debug_rows(
                 scaled_final = angle * frac if frac > 1e-6 else ""
                 effective_final = ""
                 if frac > 1e-6 and (limit <= 0 or emitted < limit):
-                    effective_final = angle if target_used and final_angle_mode == "scaled" else final_visual_angle(
-                        mode=final_angle_mode, prev_abs=prev_abs, scaled_final_angle=angle * frac,
+                    effective_final = angle if target_used and effective_final_angle_mode == "scaled" else final_visual_angle(
+                        mode=effective_final_angle_mode,
+                        prev_abs=clean_angle(prev_abs + emitted * (180.0 - angle)),
+                        scaled_final_angle=angle * frac,
                         custom_final_angle=final_custom_angle, cardinal_step=final_cardinal_step,
                     )
                     final_bpm = (freq * 60.0) * (effective_final / max(EPS, 180.0 * frac))
@@ -4137,6 +4199,7 @@ def build_adofai_level(
     final_cardinal_step: float = 90.0,
     song_filename: str | None = None,
     song_offset_ms: float | None = None,
+    horizontal_heading_offset: float = 0.0,
     harmony_mode: str = "off",
     harmony_custom_semitone: float = 7.0,
     harmony_epsilon_ms: float = 0.001,
@@ -4170,6 +4233,7 @@ def build_adofai_level(
     context = _build_context()
     context.twirl_active = False
     context.generated_relatives = []
+    context.horizontal_heading_offset = horizontal_heading_offset
     if visual_path_avoid_enabled(visual_path_mode):
         context.visual_route_state = make_visual_route_state(angle_data)
     elif visual_path_twirl_enabled(visual_path_mode):
@@ -4533,6 +4597,7 @@ def build_adofai_level(
         visual_path_mode,
         visual_path_angle,
         route_boundaries,
+        starting_bpm=float(level["settings"].get("bpm", 100.0)),
     )
 
     stats: dict[str, int | float | str] = {

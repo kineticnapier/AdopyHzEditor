@@ -100,20 +100,25 @@ def _effective_last_angle(angles: list[Any]) -> float:
     return turn % 360.0
 
 
+def append_rotation(base: dict[str, Any]) -> float:
+    angles = base.get("angleData")
+    if not isinstance(angles, list):
+        if "pathData" in base:
+            raise AppendError(tr("msg.chart_path_data"))
+        raise AppendError(tr("msg.chart_no_angle_data"))
+    return _effective_last_angle(angles)
+
+
 def _twirls_before(actions: list[dict[str, Any]], floor: int) -> int:
     return sum(1 for a in actions if a.get("eventType") == "Twirl" and int(a.get("floor", -1)) < floor)
 
 
 def append_level(base: dict[str, Any], generated: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return ``(merged_level, info)``; neither input is modified."""
-    if not isinstance(base.get("angleData"), list):
-        if "pathData" in base:
-            raise AppendError(tr("msg.chart_path_data"))
-        raise AppendError(tr("msg.chart_no_angle_data"))
+    rotation = append_rotation(base)
     base_angles = list(base["angleData"])
     gen_angles = list(generated["angleData"])
     joint = len(base_angles)  # last floor of the existing level
-    rotation = _effective_last_angle(base_angles)
 
     merged = json.loads(json.dumps(base))
     merged["angleData"] = base_angles + [

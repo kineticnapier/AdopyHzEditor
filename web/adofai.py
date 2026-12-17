@@ -22,7 +22,7 @@ from exporters.adofai import (
     build_tile_preview_points,
 )
 from web.gap_bridge import build_adofai_level_with_gap_bridges as build_adofai_level
-from exporters.adofai_append import AppendError, append_level, load_adofai_text
+from exporters.adofai_append import AppendError, append_level, append_rotation, load_adofai_text
 from exporters.adofai_kps import HUMAN_KPS_LIMIT, kps_report, kps_warning
 from app_metadata import APP_VERSION, GITHUB_RELEASES_URL
 from i18n import tr
@@ -490,8 +490,8 @@ class AdoFAIMixin:
         # contributes tiles and events.
         build_opts["song_filename"] = None
         build_opts["song_offset_ms"] = None
-        generated, stats = build_adofai_level(notes, **build_opts)
         try:
+            generated, stats = build_adofai_level(notes, **build_opts, horizontal_heading_offset=append_rotation(base))
             merged, info = append_level(base, generated)
         except AppendError as exc:
             return {"ok": False, "status": str(exc)}
