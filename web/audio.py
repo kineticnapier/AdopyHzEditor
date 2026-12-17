@@ -64,12 +64,14 @@ class WebAudioPlayer(AudioPlayer):
         bpm: float,
         offset_seconds: float,
         volume: float = 0.35,
+        tempo_map: list[dict[str, float]] | None = None,
     ) -> None:
         self.set_metronome(
             enabled=enabled,
             bpm=bpm,
             offset_sec=offset_seconds,
             volume=volume,
+            tempo_map=tempo_map,
         )
 
     def snapshot(self) -> PlaybackSnapshot:

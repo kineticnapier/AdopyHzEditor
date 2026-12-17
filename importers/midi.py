@@ -70,6 +70,17 @@ class MidiImportResult:
         # One default tempo is inserted even if the MIDI has no tempo meta.
         return max(0, len(self.tempo_events) - 1)
 
+    def tempo_map(self) -> list[dict[str, float]]:
+        """Use the same timing conversion as the imported notes."""
+        tick_to_seconds = _tick_to_seconds_converter(self.tempo_events, self.ppq)
+        # The final event at each tick overrides earlier events (including
+        # the default at tick zero).
+        by_tick = dict(self.tempo_events)
+        return [
+            {"time": tick_to_seconds(tick), "bpm": 60_000_000.0 / tempo if tempo > 0 else 0.0}
+            for tick, tempo in sorted(by_tick.items())
+        ]
+
 
 @dataclass
 class MidiCleanupStats:

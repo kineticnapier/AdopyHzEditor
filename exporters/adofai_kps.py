@@ -21,7 +21,9 @@ MAX_LISTED_RANGES = 5
 KPS_WINDOW_TILES = 4
 
 
-def tile_travel_seconds(level: dict[str, Any]) -> list[tuple[int, float, float]]:
+def tile_travel_seconds(
+    level: dict[str, Any], *, include_terminal: bool = False
+) -> list[tuple[int, float, float]]:
     """``(floor, start_seconds, travel_seconds)`` for every tile that is hit.
 
     Follows SetSpeed (Bpm and Multiplier), Twirl, Pause and midspins; other
@@ -71,6 +73,8 @@ def tile_travel_seconds(level: dict[str, Any]) -> list[tuple[int, float, float]]
         t += seconds
         direction = angles[nxt]
         floor = nxt
+    if include_terminal:
+        out.append((floor, t, 0.0))
     return out
 
 

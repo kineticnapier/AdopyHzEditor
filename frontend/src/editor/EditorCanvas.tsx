@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent 
 import { t } from "../i18n/index.ts";
 import { isLayerMuted } from "./layers";
 import type { DirectSpectrumPayload, EditorSettings, FrequencyTrackPayload, KickPitchPayload, NoteDto, PlaybackState, SpectrogramPayload, ViewState } from "./bridge";
-import { adjacentNoteIndex, boundedGridRange, boundedTimelineTickRange, buildNoteTimeIndex, buildSegmentSpatialIndex, nearbySegmentIndices, noteCandidatesAt, notesInTimeRange, noteEdgeAt, regionSelectedNoteIndices, noteMidiAt, spectrogramPitchVisibleCrop, spectrogramTimeCrop, directSpectrumVisibleCrop, clampDraggedNoteOffset, noteGhostIntersectsViewport, trackPrimitiveIntersectsViewport, contextMenuDeleteIndices, isValidTrackSample, type NoteTimeIndex } from "./editorMath";
+import { adjacentNoteIndex, boundedTimelineTickRange, buildNoteTimeIndex, buildSegmentSpatialIndex, nearbySegmentIndices, noteCandidatesAt, notesInTimeRange, noteEdgeAt, regionSelectedNoteIndices, noteMidiAt, spectrogramPitchVisibleCrop, spectrogramTimeCrop, directSpectrumVisibleCrop, clampDraggedNoteOffset, noteGhostIntersectsViewport, trackPrimitiveIntersectsViewport, contextMenuDeleteIndices, isValidTrackSample, type NoteTimeIndex } from "./editorMath";
 import { mergeTrackSelection, normalizeTrackRange, updateTrackSelection, type TrackSelectionRange } from "./trackSelection";
 import { midiLabel, midiToHz } from "./musicMath";
 import { selectionChangeText, selectionStatusText } from "./selectionAnnouncement";
@@ -13,6 +13,7 @@ import { pitchBottomToRevealNote } from "./pitchViewport";
 import { isNoteNavigationKey, keyboardRangeSelection, reconcileKeyboardNote } from "./noteKeyboardNavigation";
 import { canStartCanvasGesture, canvasEscapeAction, shouldHandleCanvasEscape, shouldIgnoreRepeatedCanvasEscape, clearIdleCanvasSelection, isCanvasGesturePointer, releaseCanvasPointerCapture, shouldSuppressCanvasArrowDuringPointerGesture, shouldSuppressCanvasNonArrowKeyDuringPointerGesture, hasCanvasSizeChanged, shouldCancelCanvasGestureForResize, shouldCancelCanvasGestureForViewChange, shouldCancelCanvasGestureForNotesChange, shouldCancelCanvasGestureForGeneration, observeCanvasPageExit, createTrailingReporter } from "./canvasInteraction";
 import { kickPitchPolylines } from "../settings/kickPitchModel";
+import { TempoMap } from "./tempoMap";
 
 export type TrackHoverInfo = {id:number;frequency:number;noteName:string;duration:number;magnitude:number};
 export type TrackSelectionState = {ids:number[];range:TrackSelectionRange|null;useRange:boolean};
@@ -101,12 +102,10 @@ function decodeFrequencyTracks(payload: FrequencyTrackPayload | null) {
   for(let i=0;i<count;i+=1){const offset=i*stride;ids[i]=view.getUint32(offset,true);times[i]=view.getFloat32(offset+4,true);midis[i]=view.getFloat32(offset+8,true);magnitudes[i]=view.getUint8(offset+12)/255;durations[i]=view.getFloat32(offset+13,true);flags[i]=view.getUint8(offset+17);}
   return{ids,times,midis,magnitudes,durations,flags,count};
 }
-function snapTime(settings: EditorSettings, duration: number, time: number) {
+function snapTime(settings: EditorSettings, tempo: TempoMap, duration: number, time: number) {
   const t = Math.max(0, Math.min(duration, time));
   if (!settings.snapEnabled) return t;
-  const step = 60 / Math.max(1e-6, settings.bpm) / Math.max(1, settings.snapDiv);
-  const offset = settings.offsetMs / 1000;
-  return Math.max(0, Math.min(duration, offset + Math.round((t - offset) / step) * step));
+  return Math.max(0, Math.min(duration, tempo.snap(t, settings.snapDiv)));
 }
 function shiftNote(note: NoteDto, dx: number, dy: number): NoteDto {
   return {
@@ -119,16 +118,19 @@ function shiftNote(note: NoteDto, dx: number, dy: number): NoteDto {
     ctrl2_midi: note.ctrl2_midi === undefined ? undefined : note.ctrl2_midi + dy,
   };
 }
-function resizeNote(note: NoteDto, edge: "start" | "end", delta: number, settings: EditorSettings, duration: number): NoteDto {
+function resizeNote(note: NoteDto, edge: "start" | "end", delta: number, snap: (time: number) => number, duration: number): NoteDto {
   if (edge === "start") {
-    const start = Math.min(note.end - .001, snapTime(settings, duration, note.start + delta));
+    const start = Math.min(note.end - .001, snap(note.start + delta));
     return { ...note, start: Math.max(0, start) };
   }
-  const end = Math.max(note.start + .001, snapTime(settings, duration, note.end + delta));
+  const end = Math.max(note.start + .001, snap(note.end + delta));
   return { ...note, end: Math.min(duration, end) };
 }
 
 export default function EditorCanvas(props: Props) {
+  const { tempoMap, bpm, offsetMs } = props.settings;
+  const tempo = useMemo(() => new TempoMap(tempoMap, bpm, offsetMs), [tempoMap, bpm, offsetMs]);
+  const snap = (time: number) => snapTime(props.settings, tempo, props.playback.duration, time);
   const canvasRef = useRef<HTMLCanvasElement>(null), playheadRef = useRef<HTMLCanvasElement>(null), containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 500 });
   const observedCanvasSizeRef = useRef(size);
@@ -417,12 +419,31 @@ export default function EditorCanvas(props: Props) {
     const timelineTicks=boundedTimelineTickRange(props.view.start,props.view.windowSeconds,secStep);
     for(let i=0;i<timelineTicks.count;i+=1){const t=(timelineTicks.first+i*timelineTicks.stride)*secStep,x=coords.x(t);if(!Number.isFinite(x))continue;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.strokeStyle="rgba(255,255,255,.075)";ctx.stroke();}
     if(props.settings.gridEnabled){
-      const beat=60/Math.max(1e-6,props.settings.bpm),offset=props.settings.offsetMs/1000;
-      const beatGrid=boundedGridRange(props.view.start,props.view.windowSeconds,beat,offset);
-      for(let i=0;i<beatGrid.count;i+=1){
-        const k=beatGrid.first+i*beatGrid.stride,x=coords.x(offset+k*beat);
-        if(!Number.isFinite(x))continue;
-        ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.strokeStyle=k%4===0?"rgba(255,230,120,.38)":"rgba(255,255,255,.17)";ctx.stroke();
+      const start = props.view.start;
+      const end = start + props.view.windowSeconds;
+      for (const { index, time } of tempo.gridLines(start, end)) {
+        const x = coords.x(time);
+        if (!Number.isFinite(x)) continue;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.strokeStyle = index % 4 === 0 ? "rgba(255,230,120,.38)" : "rgba(255,255,255,.17)";
+        ctx.stroke();
+      }
+      if (tempoMap?.length) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255,230,120,.75)";
+        ctx.lineWidth = 2;
+        for (const time of tempo.times) {
+          if (time < start) continue;
+          if (time > end) break;
+          const x = coords.x(time);
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
@@ -453,7 +474,7 @@ export default function EditorCanvas(props: Props) {
     for(const index of notesInTimeRange(noteTimeIndex,props.view.start,props.view.start+props.view.windowSeconds)){const note=props.notes[index];if(note)drawNote(note,selectedSet.has(index))}
     if(keyboardNote!==null){const note=props.notes[keyboardNote];if(note){const x=coords.x(note.start),y=coords.y(note.midi);ctx.save();ctx.strokeStyle="#ffffff";ctx.lineWidth=2;ctx.setLineDash([2,2]);ctx.strokeRect(x-6,y-7,12,14);ctx.restore();}}
 
-  },[coords,decoded,decodedTracks,directSpectrumCanvas,keyboardNote,kickPitchLines,props.kickPitchSelected,noteTimeIndex,props.directSpectrum,props.notes,props.settings.bpm,props.settings.displayMode,props.settings.gridEnabled,props.settings.offsetMs,props.settings.spectrumOpacity,props.settings.mutedLayers,props.view,selectedSet,selectedTrackSet,size,spectrumCanvas,props.kickPitch]);
+  },[coords,decoded,decodedTracks,directSpectrumCanvas,keyboardNote,kickPitchLines,props.kickPitchSelected,noteTimeIndex,props.directSpectrum,props.notes,props.settings.displayMode,props.settings.gridEnabled,tempo,tempoMap,props.settings.spectrumOpacity,props.settings.mutedLayers,props.view,selectedSet,selectedTrackSet,size,spectrumCanvas,props.kickPitch]);
 
   useEffect(()=>{
     const canvas=playheadRef.current;if(!canvas)return;const dpr=window.devicePixelRatio||1;
@@ -464,7 +485,7 @@ export default function EditorCanvas(props: Props) {
       const shouldSnap = props.settings.snapEnabled && (drag.mode==="move"||drag.mode==="duplicate-move");
       const bounded = clampDraggedNoteOffset(
         props.notes, drag.indices, rawDx, dy, props.playback.duration,
-        shouldSnap ? time => snapTime(props.settings, props.playback.duration, time) : undefined,
+        shouldSnap ? snap : undefined,
       );
       const dx = bounded.dx; dy = bounded.dy;
       // Skip ghosts that cannot touch the canvas, including an 8px stroke margin.
@@ -474,12 +495,12 @@ export default function EditorCanvas(props: Props) {
       const timeMin = props.view.start - timePad, timeMax = props.view.start + props.view.windowSeconds + timePad;
       const midiMin = props.view.pitchBottom - .5 - pitchPad;
       const midiMax = props.view.pitchBottom - .5 + props.view.visibleNotes + pitchPad;
-      for(const index of drag.indices){const note=props.notes[index];if(!note)continue;const ghost=drag.mode==="resize-start"?resizeNote(note,"start",rawDx,props.settings,props.playback.duration):drag.mode==="resize-end"?resizeNote(note,"end",rawDx,props.settings,props.playback.duration):shiftNote(note,dx,dy);if(!noteGhostIntersectsViewport(ghost,timeMin,timeMax,midiMin,midiMax))continue;const x1=coords.x(ghost.start),x2=coords.x(ghost.end);ctx.save();ctx.globalAlpha=.72;ctx.setLineDash([5,3]);
+      for(const index of drag.indices){const note=props.notes[index];if(!note)continue;const ghost=drag.mode==="resize-start"?resizeNote(note,"start",rawDx,snap,props.playback.duration):drag.mode==="resize-end"?resizeNote(note,"end",rawDx,snap,props.playback.duration):shiftNote(note,dx,dy);if(!noteGhostIntersectsViewport(ghost,timeMin,timeMax,midiMin,midiMax))continue;const x1=coords.x(ghost.start),x2=coords.x(ghost.end);ctx.save();ctx.globalAlpha=.72;ctx.setLineDash([5,3]);
         if((ghost.kind??"note")==="curve"){const steps=Math.max(8,Math.min(96,Math.round((ghost.end-ghost.start)/.02)));ctx.beginPath();for(let i=0;i<=steps;i++){const u=i/steps;i?ctx.lineTo(coords.x(ghost.start+(ghost.end-ghost.start)*u),coords.y(noteMidiAt(ghost,u))):ctx.moveTo(coords.x(ghost.start),coords.y(noteMidiAt(ghost,0)))}ctx.strokeStyle=drag.mode==="duplicate-move"?"#67e8a7":"#8dd7ff";ctx.lineWidth=3;ctx.stroke()}else{const yt=coords.y(ghost.midi+.43),yb=coords.y(ghost.midi-.43);ctx.fillStyle=drag.mode==="duplicate-move"?"rgba(72,220,145,.45)":"rgba(90,190,255,.38)";ctx.fillRect(x1,yt,Math.max(2,x2-x1),Math.max(2,yb-yt));ctx.strokeStyle=drag.mode==="duplicate-move"?"#7af0b2":"#9ddcff";ctx.strokeRect(x1,yt,Math.max(2,x2-x1),Math.max(2,yb-yt))}ctx.restore()}
     }
     if(drag){
-      const shownStart=drag.mode==="cut-range"?snapTime(props.settings,props.playback.duration,drag.startTime):drag.startTime;
-      const shownNow=drag.mode==="cut-range"?snapTime(props.settings,props.playback.duration,drag.nowTime):drag.nowTime;
+      const shownStart=drag.mode==="cut-range"?snap(drag.startTime):drag.startTime;
+      const shownNow=drag.mode==="cut-range"?snap(drag.nowTime):drag.nowTime;
       const x1=coords.x(shownStart),x2=coords.x(shownNow),y1=coords.y(drag.startMidi),y2=coords.y(drag.nowMidi);
       ctx.save();ctx.setLineDash([6,4]);
       if(drag.mode==="cut-range"){
@@ -608,7 +629,7 @@ export default function EditorCanvas(props: Props) {
       return;
     }
     if(cur.mode==="cut-range"){
-      const a=snapTime(props.settings,props.playback.duration,cur.startTime),b=snapTime(props.settings,props.playback.duration,cur.nowTime);
+      const a=snap(cur.startTime),b=snap(cur.nowTime);
       if(Math.abs(b-a)>=.001)await props.onCutRange(cur.indices,Math.min(a,b),Math.max(a,b));
       return;
     }

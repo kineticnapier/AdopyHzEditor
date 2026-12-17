@@ -60,7 +60,7 @@ test("fractional playback and timing settings are valid in the HTML inputs", () 
     .replace(/\r\n/g, "\n");
   for (const [label, example, min, max] of [
     ["panel.speed", "1.03", 0.1, 4],
-    ["BPM", "123.45", 1, 10000],
+    ["panel.tempo_bpm", "123.45", 1, 10000],
     ["panel.offset", "0.5", -600000, 600000],
     ["panel.target_angle", "123.4567", 0.001, 359.999],
   ] as const) {

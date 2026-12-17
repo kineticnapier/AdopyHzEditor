@@ -16,6 +16,7 @@ from typing import Any
 import webview
 
 from core.atomic_io import atomic_write_text
+from core.tempo_map import TempoMap
 from importers.midi import cleanup_imported_midi_notes
 from exporters.adofai import (
     build_adofai_debug_rows,
@@ -265,7 +266,7 @@ class AdoFAIMixin:
             notes = [n.with_pitch_offset(semitones) for n in source]
             audio_path = self.audio_path
             default_bpm = float(self.settings.get("bpm", 175.0))
-            grid_offset_seconds = float(self.settings.get("offsetMs", 0.0)) / 1000.0
+            grid_offset_seconds = TempoMap.from_settings(self.settings).origin
 
         if not notes:
             raise ValueError("No notes to export")

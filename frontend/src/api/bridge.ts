@@ -1,7 +1,10 @@
+import type { TempoSegment } from "../editor/tempoMap";
+
 export type EditorSettings = {
   volume: number; speed: number; notePreview: boolean; previewVolume: number; previewOctave: number; previewSound: string;
   exportOctave: number; exportSemitone: number; gridEnabled: boolean; metronomeEnabled: boolean; bpm: number; offsetMs: number;
   mutedLayers: string[];
+  tempoMap: TempoSegment[];
   metronomeVolume: number; snapEnabled: boolean; snapDiv: number; contrast: number; gamma: number; enhance: boolean;
   displayMode: string; harmonics: string; colormap: string; analysisProfile: string; cqtResolution: string; analysisSource: "cqt" | "vorbis_direct";
   spectrumThreshold: number; spectrumOpacity: number; spectrumLayerMode: "raw" | "tracks" | "both";
@@ -73,6 +76,7 @@ export type BackendApi = {
   cut_notes(indices: number[]): Promise<NoteMutationResult>; paste_notes(atTime: number): Promise<NoteMutationResult>;
   save_project_dialog(): Promise<AppState>; save_project_as_dialog(): Promise<AppState>; load_project_dialog(): Promise<AppState>; relink_project_audio_dialog(): Promise<AppState>; import_midi_dialog(): Promise<AppState>;
   pick_midi_tracks_dialog(): Promise<MidiTrackPick>; import_midi_tracks(trackIndices: number[], mergeDuplicates?: boolean): Promise<AppState>;
+  pick_adofai_tempo_dialog(): Promise<{ tempoMap: TempoSegment[]; status: string } | null>;
   cancel_window_close(): Promise<{ ok: boolean }>; close_window(): Promise<{ ok: boolean }>;
   export_midi_dialog(): Promise<{ ok: boolean; path?: string; status: string }>; export_adofai_dialog(): Promise<{ ok: boolean; path?: string; stats?: Record<string, unknown>; status: string }>;
   get_adofai_export_defaults(selectedIndices?: number[], selectedOnly?: boolean): Promise<AdoFAIExportOptions>;

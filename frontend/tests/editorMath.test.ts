@@ -222,9 +222,9 @@ test("beat grid rejects unsafe ticks and non-finite intermediate values", () => 
   }
 });
 
-test("canvas iterates beat ticks by bounded count, not floating-point additions", () => {
+test("canvas uses the tempo map's bounded grid lines", () => {
   const source = readFileSync(new URL("../src/editor/EditorCanvas.tsx", import.meta.url), "utf8");
-  assert.match(source, /for\s*\(let i=0;i<beatGrid\.count;i\+=1\)/);
+  assert.match(source, /for\s*\(const \{ index, time \} of tempo\.gridLines\(start, end\)\)/);
   assert.doesNotMatch(source, /for\s*\(let k=first;k<=last;k\+=stride\)/);
 });
 
