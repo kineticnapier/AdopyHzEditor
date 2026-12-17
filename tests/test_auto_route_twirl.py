@@ -21,16 +21,23 @@ def _twirl_floors(actions: list[dict]) -> list[int]:
     ]
 
 
-def _timing_relatives(level: dict) -> list[float]:
-    """Recover ADOFAI relative angles after applying Twirl semantics."""
+def _timing_relatives(level: dict, first_floor: int = 1) -> list[float]:
+    """Recover ADOFAI relative angles after applying Twirl semantics.
+
+    Exported levels start generating at floor 1.  The builder's own
+    intermediate angle lists (rebuild_angle_data_from_relatives) still carry
+    the spacer tile, so they start at floor 2.
+    """
     twirl_counts: dict[int, int] = {}
     for floor in _twirl_floors(level["actions"]):
         twirl_counts[floor] = twirl_counts.get(floor, 0) + 1
 
     recovered: list[float] = []
     twirled = False
+    # ADOFAI leaves floor 0 out of angleData: angleData[k] is floor k+1, and
+    # the turn made on floor k runs from angleData[k-1] to angleData[k].
     angles = level["angleData"]
-    for floor in range(2, len(angles)):
+    for floor in range(first_floor, len(angles)):
         if twirl_counts.get(floor, 0) % 2:
             twirled = not twirled
 
@@ -82,7 +89,7 @@ class AutoRouteTwirlTests(unittest.TestCase):
             ],
         }
 
-        recovered = _timing_relatives(level)
+        recovered = _timing_relatives(level, first_floor=2)
         self.assertEqual(len(recovered), len(relatives))
         for expected, actual in zip(relatives, recovered):
             self.assertAlmostEqual(
@@ -191,7 +198,7 @@ class AutoRouteTwirlTests(unittest.TestCase):
                 {"floor": floor, "eventType": "Twirl"} for floor in floors
             ],
         }
-        self.assertEqual(_timing_relatives(level), relatives)
+        self.assertEqual(_timing_relatives(level, first_floor=2), relatives)
 
 
 if __name__ == "__main__":
