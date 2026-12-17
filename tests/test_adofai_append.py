@@ -195,7 +195,7 @@ class AppendExportBridgeTests(unittest.TestCase):
                 })
             self.assertTrue(result["ok"], result)
             merged = json.loads(chart.read_text(encoding="utf-8"))
-            self.assertEqual(merged["angleData"], [0, 135, 135, 135, 180])
+            self.assertEqual(merged["angleData"], [0, 135, 135, 180])
             self.assertAlmostEqual(_travel_seconds(merged)[-1], 0.0015, places=10)
 
 

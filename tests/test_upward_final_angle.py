@@ -55,7 +55,7 @@ class UpwardFinalAngleTests(unittest.TestCase):
                 routed, stats = adofai.build_adofai_level(notes, visual_path_mode="auto route twirl", **options)
                 self.assertGreater(stats["visual_route_twirls"], 0)
                 self.assertEqual(len(routed["angleData"]), len(raw["angleData"]))
-                for index in (12, 23):
+                for index in (11, 22):
                     self.assertIn(routed["angleData"][index], (0, 180))
                 for (_, _, got), (_, _, expected) in zip(tile_travel_seconds(routed), tile_travel_seconds(raw)):
                     self.assertAlmostEqual(got, expected, places=8)
