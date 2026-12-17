@@ -178,6 +178,26 @@ class AppendExportBridgeTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "old.adofai.bak").exists())
             self.assertIn("RRRR", chart.read_text(encoding="utf-8"))
 
+    def test_appended_horizontal_tile_uses_the_saved_chart_coordinates(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        bridge = self._bridge()
+        bridge.notes = [Note(0, 0.0015, 69)]
+        base = {"settings": {"bpm": 150}, "angleData": [0, 135], "actions": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = Path(tmp) / "sloped.adofai"
+            chart.write_text(json.dumps(base), encoding="utf-8")
+            with mock.patch.object(bridge, "_dialog", return_value=str(chart)):
+                result = bridge.export_adofai_advanced({
+                    "method": "rabbit_zip", "appendToChart": True, "finalAngleMode": "horizontal",
+                })
+            self.assertTrue(result["ok"], result)
+            merged = json.loads(chart.read_text(encoding="utf-8"))
+            self.assertEqual(merged["angleData"], [0, 135, 135, 135, 180])
+            self.assertAlmostEqual(_travel_seconds(merged)[-1], 0.0015, places=10)
+
 
 if __name__ == "__main__":
     unittest.main()

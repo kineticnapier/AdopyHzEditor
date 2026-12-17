@@ -12,6 +12,7 @@ import unittest
 
 from core.note_model import Note
 from exporters import adofai
+from exporters.adofai_kps import tile_travel_seconds
 from tests.test_harmony_polyrhythm_shape import _tile_seconds
 
 # Both notes end mid-cycle, so each has a fractional final tile.
@@ -29,6 +30,36 @@ def _headings(level: dict) -> list[float]:
 
 
 class UpwardFinalAngleTests(unittest.TestCase):
+    def test_horizontal_selects_the_smaller_adofai_angle(self):
+        # Three 135° body tiles lead to heading 135°. The scaled ending
+        # points near right, but right would require a 315° ADOFAI tile.
+        notes = [Note(0, 0.0072, 69, target_angle=135)]
+        for method in ("rabbit_zip", "angle_only"):
+            with self.subTest(method=method):
+                scaled, _ = adofai.build_adofai_level(notes, method=method)
+                horizontal, _ = adofai.build_adofai_level(notes, method=method, final_angle_mode="horizontal")
+                self.assertEqual(horizontal["angleData"][-2:], [135, 180])
+                self.assertAlmostEqual(
+                    tile_travel_seconds(horizontal)[-1][2], tile_travel_seconds(scaled)[-1][2], places=10,
+                )
+
+    def test_auto_route_keeps_horizontal_tiles_and_gap_times(self):
+        notes = [
+            Note(0, 0.024, 69, target_angle=135),
+            Note(0.05, 0.074, 69, target_angle=135),
+        ]
+        for method in ("rabbit_zip", "angle_only"):
+            with self.subTest(method=method):
+                options = {"method": method, "final_angle_mode": "horizontal"}
+                raw, _ = adofai.build_adofai_level(notes, **options)
+                routed, stats = adofai.build_adofai_level(notes, visual_path_mode="auto route twirl", **options)
+                self.assertGreater(stats["visual_route_twirls"], 0)
+                self.assertEqual(len(routed["angleData"]), len(raw["angleData"]))
+                for index in (12, 23):
+                    self.assertIn(routed["angleData"][index], (0, 180))
+                for (_, _, got), (_, _, expected) in zip(tile_travel_seconds(routed), tile_travel_seconds(raw)):
+                    self.assertAlmostEqual(got, expected, places=8)
+
     def test_upward_scaled_keeps_every_tile_on_the_path(self):
         for method in ("rabbit_zip", "angle_only"):
             with self.subTest(method=method):
