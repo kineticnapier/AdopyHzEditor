@@ -13,7 +13,7 @@ import { pitchBottomToRevealNote } from "./pitchViewport";
 import { isNoteNavigationKey, keyboardRangeSelection, reconcileKeyboardNote } from "./noteKeyboardNavigation";
 import { canStartCanvasGesture, canvasEscapeAction, shouldHandleCanvasEscape, shouldIgnoreRepeatedCanvasEscape, clearIdleCanvasSelection, isCanvasGesturePointer, releaseCanvasPointerCapture, shouldSuppressCanvasArrowDuringPointerGesture, shouldSuppressCanvasNonArrowKeyDuringPointerGesture, hasCanvasSizeChanged, shouldCancelCanvasGestureForResize, shouldCancelCanvasGestureForViewChange, shouldCancelCanvasGestureForNotesChange, shouldCancelCanvasGestureForGeneration, observeCanvasPageExit, createTrailingReporter } from "./canvasInteraction";
 import { kickPitchPolylines } from "../settings/kickPitchModel";
-import { TempoMap } from "./tempoMap";
+import { TempoMap, tempoChangeLabels } from "./tempoMap";
 
 export type TrackHoverInfo = {id:number;frequency:number;noteName:string;duration:number;magnitude:number};
 export type TrackSelectionState = {ids:number[];range:TrackSelectionRange|null;useRange:boolean};
@@ -472,6 +472,26 @@ export default function EditorCanvas(props: Props) {
     }
 
     for(const index of notesInTimeRange(noteTimeIndex,props.view.start,props.view.start+props.view.windowSeconds)){const note=props.notes[index];if(note)drawNote(note,selectedSet.has(index))}
+    if (props.settings.gridEnabled && tempoMap?.length) {
+      // Drawn last so notes never cover the numbers.
+      ctx.save();
+      ctx.font = "600 12px Segoe UI,sans-serif";
+      ctx.textBaseline = "middle";
+      let right = -Infinity;
+      for (const { time, text } of tempoChangeLabels(tempoMap)) {
+        const x = coords.x(time);
+        if (x > w) break;
+        const width = ctx.measureText(text).width + 12;
+        // Skip a label that would cover the previous one; zooming in shows it.
+        if (x + width < 0 || x < right) continue;
+        ctx.fillStyle = "rgba(20,20,24,.88)";
+        ctx.fillRect(x, 4, width, 20);
+        ctx.fillStyle = "#ffe678";
+        ctx.fillText(text, x + 6, 14);
+        right = x + width + 4;
+      }
+      ctx.restore();
+    }
     if(keyboardNote!==null){const note=props.notes[keyboardNote];if(note){const x=coords.x(note.start),y=coords.y(note.midi);ctx.save();ctx.strokeStyle="#ffffff";ctx.lineWidth=2;ctx.setLineDash([2,2]);ctx.strokeRect(x-6,y-7,12,14);ctx.restore();}}
 
   },[coords,decoded,decodedTracks,directSpectrumCanvas,keyboardNote,kickPitchLines,props.kickPitchSelected,noteTimeIndex,props.directSpectrum,props.notes,props.settings.displayMode,props.settings.gridEnabled,tempo,tempoMap,props.settings.spectrumOpacity,props.settings.mutedLayers,props.view,selectedSet,selectedTrackSet,size,spectrumCanvas,props.kickPitch]);

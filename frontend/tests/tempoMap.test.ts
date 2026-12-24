@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TempoMap } from "../src/editor/tempoMap.ts";
+import { TempoMap, tempoChangeLabels } from "../src/editor/tempoMap.ts";
 
 // Same fixture as tests/test_tempo_map.py.
 const segments = [
@@ -33,4 +33,14 @@ test("long grids stay bounded and single segments match legacy settings", () => 
   const single = new TempoMap(segments.slice(0, 1), 175, 0);
   assert.deepEqual(single.gridLines(0, 7, 2), legacy.gridLines(0, 7, 2));
   assert.equal(single.snap(0.375, 2), legacy.snap(0.375, 2));
+});
+
+test("tempo changes say what the BPM was and what it becomes", () => {
+  const rows = [{ time: 0, bpm: 150 }, { time: 1, bpm: 200 }, { time: 2, bpm: 200 }, { time: 3, bpm: 187.50004 }];
+  assert.deepEqual(tempoChangeLabels(rows), [
+    { time: 0, text: "150 BPM" },
+    { time: 1, text: "150 → 200 BPM" },
+    { time: 2, text: "200 BPM" },
+    { time: 3, text: "200 → 187.5 BPM" },
+  ]);
 });
