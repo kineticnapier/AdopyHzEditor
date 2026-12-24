@@ -37,6 +37,17 @@ export function boundedGridRange(start: number, windowSeconds: number, beat: num
   return boundedBeatRange((start - offset) / beat, (start + windowSeconds - offset) / beat, windowSeconds / beat, maxLines);
 }
 
+const bpmText = (bpm: number) => String(Number(bpm.toFixed(3)));
+
+/** Text for each tempo change: the first row's BPM, then "old → new BPM". */
+export function tempoChangeLabels(segments: readonly TempoSegment[]): { time: number; text: string }[] {
+  return segments.map(({ time, bpm }, i) => {
+    const next = bpmText(bpm);
+    const previous = i > 0 ? bpmText(segments[i - 1].bpm) : next;
+    return { time, text: previous === next ? `${next} BPM` : `${previous} → ${next} BPM` };
+  });
+}
+
 export class TempoMap {
   readonly times: readonly number[];
   private readonly beats: number[];
